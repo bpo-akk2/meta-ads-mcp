@@ -149,6 +149,32 @@ async def test_boost_page_post_happy_path_chains_all_steps_paused():
 
 
 @pytest.mark.asyncio
+async def test_boost_page_post_into_existing_adset_creates_only_creative_and_ad():
+    with patch("meta_ads_mcp.core.pages.make_api_request", new_callable=AsyncMock) as api, \
+         patch("meta_ads_mcp.core.pages.create_campaign", new_callable=AsyncMock) as campaign, \
+         patch("meta_ads_mcp.core.pages.create_adset", new_callable=AsyncMock) as adset, \
+         patch("meta_ads_mcp.core.pages.create_ad_creative", new_callable=AsyncMock) as creative, \
+         patch("meta_ads_mcp.core.pages.create_ad", new_callable=AsyncMock) as ad:
+        api.side_effect = [TOKEN_EXCHANGE, _post()]
+        creative.return_value = json.dumps({"success": True, "creative_id": "cr1"})
+        ad.return_value = json.dumps({"id": "a1"})
+
+        # no budget: the existing ad set already has one
+        result = _load(await boost_page_post(
+            account_id="act_1", post_id=POST, adset_id="existing_set", campaign_id="ignored", access_token=TOKEN,
+        ))
+
+        campaign.assert_not_called()
+        adset.assert_not_called()
+        assert result["adset_id"] == "existing_set" and result["adset_reused"] is True
+        assert "campaign_id" not in result and "campaign_created" not in result
+        assert creative.call_args.kwargs["object_story_id"] == POST
+        akw = ad.call_args.kwargs
+        assert akw["adset_id"] == "existing_set" and akw["creative_id"] == "cr1" and akw["status"] == "PAUSED"
+        assert result["ad_id"] == "a1" and "error" not in result
+
+
+@pytest.mark.asyncio
 async def test_boost_page_post_reuses_campaign_and_reports_partial_failure():
     with patch("meta_ads_mcp.core.pages.make_api_request", new_callable=AsyncMock) as api, \
          patch("meta_ads_mcp.core.pages.create_campaign", new_callable=AsyncMock) as campaign, \
