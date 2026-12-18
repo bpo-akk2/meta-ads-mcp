@@ -43,6 +43,21 @@ def _redact_url(url: str) -> str:
         # Be conservative: if parsing fails, drop the query string entirely.
         return url.split("?", 1)[0]
 
+def _scrub_tokens(obj: Any, depth: int = 0) -> Any:
+    """Redact access_token / appsecret_proof from every URL string in a Graph API response."""
+    if depth > 12:
+        return obj
+    if isinstance(obj, str):
+        if "access_token=" in obj or "appsecret_proof=" in obj:
+            return _redact_url(obj)
+        return obj
+    if isinstance(obj, dict):
+        return {k: _scrub_tokens(v, depth + 1) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_scrub_tokens(v, depth + 1) for v in obj]
+    return obj
+
+
 class McpToolError(Exception):
     """Base class for MCP tool errors that must set isError: true.
 
@@ -278,7 +293,9 @@ async def make_api_request(
 
             # Ensure the response is JSON and return it as a dictionary
             try:
-                return response.json()
+                # AKK2: Meta echoes the access token in paging.next / paging.previous URLs;
+                # never hand that back to the caller (it would land in the agent's context).
+                return _scrub_tokens(response.json())
             except json.JSONDecodeError:
                 # If not JSON, return text content in a structured format
                 return {

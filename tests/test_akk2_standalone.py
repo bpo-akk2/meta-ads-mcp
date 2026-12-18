@@ -333,3 +333,17 @@ async def test_campaign_structure_flags_gaps(meta):
     assert checks["not_paused"] == ["adset a2"]
     sources = [ad["creative_source"] for adset in result["adsets"] for ad in adset["ads"]]
     assert sources == ["existing_facebook_post", "existing_instagram_post", "new_creative"]
+
+
+def test_paging_urls_never_carry_the_token():
+    from meta_ads_mcp.core.api import _scrub_tokens
+    raw = {"data": [{"id": "1", "access_token": "page-token-field-stays"}], "paging": {
+        "cursors": {"after": "MQZDZD"},
+        "next": "https://graph.facebook.com/v25.0/search?type=adgeolocation&q=Warszawa&access_token=EAASECRET&after=MQZDZD",
+        "previous": "https://graph.facebook.com/v25.0/search?appsecret_proof=abc&access_token=EAASECRET",
+    }}
+    clean = _scrub_tokens(raw)
+    assert "EAASECRET" not in json.dumps(clean) and "abc" not in clean["paging"]["previous"]
+    assert "after=MQZDZD" in clean["paging"]["next"] and "q=Warszawa" in clean["paging"]["next"]
+    assert clean["paging"]["cursors"] == {"after": "MQZDZD"}
+    assert clean["data"][0]["access_token"] == "page-token-field-stays"  # Page token exchange still works
