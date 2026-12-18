@@ -4,6 +4,9 @@ META_ADS_MCP_TOOLSET=full        (default) every registered tool
 META_ADS_MCP_TOOLSET=supplement  hide tools that duplicate the official Meta connector
                                  (campaign/ad set/ad/creative CRUD, account & page lookups,
                                  image/video helpers, Ads Library, Pipeboard-only tools)
+META_ADS_MCP_TOOLSET=standalone  everything that works on a plain Meta token; hides only the
+                                 Pipeboard / OpenAI plumbing. For running this server INSTEAD
+                                 of the official connector.
 
 "supplement" is for running this server next to the official connector: writes that the
 official one can do stay on the user's own Meta login (per-person audit trail), and this
@@ -19,7 +22,7 @@ from typing import Iterable, Set
 logger = logging.getLogger(__name__)
 
 ENV_VAR = "META_ADS_MCP_TOOLSET"
-MODES = ("full", "supplement")
+MODES = ("full", "supplement", "standalone")
 
 # Everything with a 1:1 counterpart in the official Meta Ads MCP (ads_* tools).
 SUPPLEMENT_HIDDEN: Set[str] = {
@@ -42,10 +45,22 @@ SUPPLEMENT_HIDDEN: Set[str] = {
 }
 
 
+# Tools that cannot work behind our own auth proxy: they call Pipeboard or serve
+# OpenAI deep research. copy_adset is the native replacement for duplicate_adset.
+STANDALONE_HIDDEN: Set[str] = {
+    "get_login_link", "search", "fetch", "duplicate_campaign", "duplicate_adset", "duplicate_ad",
+    "duplicate_creative", "generate_report",
+}
+
+
 def hidden_tools_for(mode: str) -> Set[str]:
     if mode not in MODES:
         raise ValueError(f"{ENV_VAR} must be one of {MODES}, got {mode!r}")
-    return set(SUPPLEMENT_HIDDEN) if mode == "supplement" else set()
+    if mode == "supplement":
+        return set(SUPPLEMENT_HIDDEN)
+    if mode == "standalone":
+        return set(STANDALONE_HIDDEN)
+    return set()
 
 
 async def apply_toolset(mcp_server, mode: str = None) -> Set[str]:

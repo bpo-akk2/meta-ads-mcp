@@ -4,6 +4,7 @@ import json
 from typing import Optional, Dict, Any
 from .api import meta_api_tool, make_api_request, ensure_act_prefix
 from .server import mcp_server
+from . import tokens
 
 # Currencies that have no sub-units (i.e., are not denominated in cents).
 # Meta API returns amount_spent and balance as integers in the smallest currency
@@ -59,12 +60,50 @@ async def get_ad_accounts(access_token: Optional[str] = None, user_id: str = "me
         "limit": limit
     }
 
+    # AKK2: several system users (one per Business Manager) — list what all of them reach.
+    if user_id == "me" and tokens.multi_token():
+        merged: Dict[str, Dict[str, Any]] = {}
+        errors = []
+        for slot in tokens.slots_for(access_token):
+            part = await make_api_request(endpoint, slot.token, params)
+            if "error" in part:
+                errors.append({"system_user": slot.label, "error": part["error"]})
+                continue
+            for acc in part.get("data", []):
+                entry = merged.setdefault(acc.get("id"), _normalize_account_monetary_fields(acc))
+                entry.setdefault("system_users", []).append(slot.label)
+        result: Dict[str, Any] = {"data": list(merged.values())}
+        if errors:
+            result["errors"] = errors
+        return json.dumps(result, indent=2)
+
     data = await make_api_request(endpoint, access_token, params)
 
     if "data" in data:
         data["data"] = [_normalize_account_monetary_fields(acc) for acc in data["data"]]
 
     return json.dumps(data, indent=2)
+
+
+@mcp_server.tool()
+@meta_api_tool
+async def get_accessible_assets(refresh: bool = False, access_token: Optional[str] = None) -> str:
+    """
+    List every ad account and Facebook Page this connector can reach, per system user
+    (one system user per Business Manager). Use it to check, before building anything,
+    that the client's ad account AND Page are assigned — and after someone assigns a new
+    asset in Business Settings (pass refresh=true).
+
+    You never choose a system user yourself: every tool picks the right one from the
+    account, Page and object ids you pass. An asset missing here cannot be used through
+    this connector until it is assigned to a system user (Business Settings > Users >
+    System users > Assign assets) and Meta enables API access for it.
+
+    Args:
+        refresh: Re-read the assignments from Meta instead of using the cached list (5 min)
+        access_token: Meta API access token (optional - will use cached token if not provided)
+    """
+    return json.dumps({"system_users": await tokens.describe(access_token, refresh=refresh)}, indent=2)
 
 
 _DEFAULT_ACCOUNT_INFO_FIELDS = (

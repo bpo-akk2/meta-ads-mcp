@@ -16,6 +16,8 @@ from . import reports  # Import module to register conditional tools
 from . import duplication  # Import module to register conditional duplication tools
 from .openai_deep_research import search, fetch  # OpenAI MCP Deep Research tools
 from .pages import get_page_posts, get_page_post, boost_page_post  # Facebook Page posts + boost
+from .post_ads import create_ad_from_fb_post, create_ad_from_ig_post, copy_adset, get_campaign_structure  # ads from existing posts
+from .accounts import get_accessible_assets
 
 __all__ = [
     'mcp_server',

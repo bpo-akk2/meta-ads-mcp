@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from . import auth
 from .auth import needs_authentication, auth_manager, start_callback_server, shutdown_callback_server
 from .utils import logger
+from . import tokens
 
 
 # Query-string params that must never leak to the caller in error payloads.
@@ -374,6 +375,21 @@ async def make_api_request(
             return {"error": {"message": str(e)}}
 
 
+def _with_access_hint(result):
+    """Attach tokens.no_access_hint() to a result whose Meta error is an access refusal."""
+    try:
+        parsed = json.loads(result) if isinstance(result, str) else result
+        if not isinstance(parsed, dict) or "error" not in parsed or "access_hint" in parsed:
+            return result
+        if not tokens.is_access_error(tokens.find_meta_error(parsed)):
+            return result
+        parsed = dict(parsed)
+        parsed["access_hint"] = tokens.no_access_hint()
+        return json.dumps(parsed, indent=2) if isinstance(result, str) else parsed
+    except Exception:
+        return result
+
+
 # Generic wrapper for all Meta API tools
 def meta_api_tool(func):
     """Decorator for Meta API tools that handles authentication and error handling."""
@@ -392,6 +408,8 @@ def meta_api_tool(func):
             logger.debug(f"Current app_id: {app_id}")
             logger.debug(f"META_APP_ID env var: {os.environ.get('META_APP_ID')}")
             
+            _explicit_token = bool(kwargs.get('access_token'))
+
             # If access_token is not in kwargs or not kwargs['access_token'], try to get it from auth_manager
             if 'access_token' not in kwargs or not kwargs['access_token']:
                 try:
@@ -466,9 +484,25 @@ def meta_api_tool(func):
                     }
                 }, indent=2)
                 
+            # AKK2: refuse status=ACTIVE when the connector is PAUSED-only
+            if tokens.active_blocked() and tokens.requests_active(kwargs):
+                return json.dumps(tokens.active_block_error(func.__name__), indent=2)
+
+            # AKK2: with several system-user tokens configured, pick the one that owns
+            # the assets named in the arguments. An explicitly passed token is left alone.
+            if not _explicit_token and tokens.multi_token():
+                try:
+                    kwargs['access_token'] = await tokens.route(kwargs['access_token'], kwargs)
+                except Exception as e:
+                    logger.error(f"Token routing failed, using the primary token: {e}")
+
             # Call the original function
             result = await func(*args, **kwargs)
-            
+
+            # AKK2: explain access refusals instead of leaving the agent to retry
+            if isinstance(result, (str, dict)):
+                result = _with_access_hint(result)
+
             # If the result is a string (JSON), try to parse it to check for errors
             if isinstance(result, str):
                 try:
